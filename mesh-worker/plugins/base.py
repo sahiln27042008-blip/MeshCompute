@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Optional
 
 import requests
 
@@ -28,6 +28,8 @@ class TaskContext:
     output_put_url: str
     workdir: Path
     is_fenced: Callable[[], bool]
+    secondary_output_key: Optional[str] = None
+    secondary_put_url: Optional[str] = None
 
     def download_input(self, key: str, dest: Path) -> Path:
         url = self.input_get_urls.get(key)
@@ -54,6 +56,22 @@ class TaskContext:
                 data=f,
                 headers={"Content-Type": "application/octet-stream"},
                 timeout=600,
+            )
+            resp.raise_for_status()
+        return digest
+
+    def upload_secondary(self, local_path: Path, content_type: str = "application/json") -> Optional[str]:
+        if not self.secondary_put_url:
+            return None
+        digest = sha256_file(local_path)
+        if self.is_fenced():
+            raise RuntimeError("Worker fenced out before secondary upload; aborting")
+        with local_path.open("rb") as f:
+            resp = requests.put(
+                self.secondary_put_url,
+                data=f,
+                headers={"Content-Type": content_type},
+                timeout=300,
             )
             resp.raise_for_status()
         return digest

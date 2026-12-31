@@ -2,15 +2,21 @@ from __future__ import annotations
 
 from typing import Dict
 
+from plugins.audio_whisper_stitch import AudioWhisperStitchPlugin
 from plugins.base import BasePlugin
 from plugins.blender_frames import BlenderFramesPlugin
 from plugins.ffmpeg_assemble import FfmpegAssemblePlugin
+from plugins.orpheus_tts import OrpheusTtsPlugin
+from plugins.remotion_chunks import RemotionChunksPlugin
 from plugins.synthetic_frame import SyntheticFramePlugin
 
 PLUGIN_REGISTRY: Dict[str, BasePlugin] = {
     BlenderFramesPlugin.name: BlenderFramesPlugin(),
-    FfmpegAssemblePlugin.name: FfmpegAssemblePlugin(),
+    RemotionChunksPlugin.name: RemotionChunksPlugin(),
+    OrpheusTtsPlugin.name: OrpheusTtsPlugin(),
     SyntheticFramePlugin.name: SyntheticFramePlugin(),
+    FfmpegAssemblePlugin.name: FfmpegAssemblePlugin(),
+    AudioWhisperStitchPlugin.name: AudioWhisperStitchPlugin(),
 }
 
 

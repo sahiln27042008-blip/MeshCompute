@@ -10,7 +10,6 @@ from plugins.base import BasePlugin, TaskContext
 
 
 def _write_minimal_png(path: Path, width: int, height: int, rgb: tuple[int, int, int]) -> None:
-    """Zero-dependency valid RGB PNG writer (uses Pillow if available, falls back to stdlib zlib)."""
     try:
         from PIL import Image, ImageDraw  # type: ignore
 
@@ -23,31 +22,22 @@ def _write_minimal_png(path: Path, width: int, height: int, rgb: tuple[int, int,
         pass
 
     r, g, b = rgb
-    raw_row = b"\x00" + bytes([r, g, b]) * width
-    raw_data = raw_row * height
+    raw_data = (b"\x00" + bytes([r, g, b]) * width) * height
 
     def chunk(tag: bytes, data: bytes) -> bytes:
         crc = zlib.crc32(tag + data) & 0xFFFFFFFF
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
 
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    png = (
+    path.write_bytes(
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", ihdr)
         + chunk(b"IDAT", zlib.compress(raw_data, level=6))
         + chunk(b"IEND", b"")
     )
-    path.write_bytes(png)
 
 
 class SyntheticFramePlugin(BasePlugin):
-    """Lightweight Map plugin for local end-to-end and chaos testing without Blender.
-
-    Supports chaos injection via payload['chaos']:
-      - sleep_ms: artificial delay per shard to test heartbeats / lease expiry
-      - fail_shard: shard_index that raises a simulated crash
-    """
-
     name = "synthetic_frame"
 
     def execute(self, ctx: TaskContext) -> Path:

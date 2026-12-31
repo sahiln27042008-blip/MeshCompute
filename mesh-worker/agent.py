@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Universal mesh-worker agent.
+"""Universal mesh-worker v2 execution agent.
 
-Supports two execution modes:
-  1. Pull mode (--loop or --once): polls POST /tasks/claim on mesh-control-plane.
-  2. Push mode (--task-id <id> --epoch <n>): fetches presigned bundle for a push-dispatched task.
-
-Maintains a background heartbeat thread that aborts local execution immediately if the
-control plane returns 409 Conflict (stale fencing token / expired lease).
+Features:
+  - Pull mode (--loop / --once) and Push mode (--task-id / --epoch)
+  - Background heartbeat thread with instant 409 fencing abort
+  - True Lamport clock merge via X-Mesh-Lamport header
+  - Direct R2 presigned GET/PUT (primary + secondary outputs) with SHA-256 verification
 """
 
 from __future__ import annotations
@@ -23,7 +22,6 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
-# Ensure local plugins/ imports work regardless of current working directory
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from plugins import PLUGIN_REGISTRY, get_plugin  # noqa: E402
@@ -44,36 +42,49 @@ class MeshWorkerAgent:
         self.plugins = plugins or list(PLUGIN_REGISTRY.keys())
         self.heartbeat_sec = heartbeat_sec
         self.lamport_ts = 0
+        self._clock_lock = threading.Lock()
         self.session = requests.Session()
         self.session.headers.update(
             {
                 "Authorization": f"Bearer {api_token}",
                 "Content-Type": "application/json",
-                "User-Agent": "mesh-worker/1.0",
+                "User-Agent": "mesh-worker/2.0",
             }
         )
 
-    def _tick(self) -> int:
-        self.lamport_ts += 1
-        return self.lamport_ts
+    def _tick(self, received: int = 0) -> int:
+        with self._clock_lock:
+            self.lamport_ts = max(self.lamport_ts, received) + 1
+            return self.lamport_ts
+
+    def _merge_header(self, resp: requests.Response) -> None:
+        raw = resp.headers.get("X-Mesh-Lamport")
+        if raw and raw.isdigit():
+            self._tick(int(raw))
 
     def claim_task(self) -> Optional[Dict[str, Any]]:
+        ts = self._tick()
         resp = self.session.post(
             f"{self.api_url}/tasks/claim",
-            json={"worker_id": self.worker_id, "plugins": self.plugins},
+            headers={"X-Mesh-Lamport": str(ts)},
+            json={"worker_id": self.worker_id, "plugins": self.plugins, "lamport_ts": ts},
             timeout=30,
         )
+        self._merge_header(resp)
         if resp.status_code == 204:
             return None
         resp.raise_for_status()
         return resp.json()
 
     def fetch_bundle(self, task_id: str, attempt_epoch: int) -> Dict[str, Any]:
+        ts = self._tick()
         resp = self.session.get(
             f"{self.api_url}/tasks/{task_id}/bundle",
+            headers={"X-Mesh-Lamport": str(ts)},
             params={"epoch": attempt_epoch},
             timeout=30,
         )
+        self._merge_header(resp)
         resp.raise_for_status()
         return resp.json()
 
@@ -91,17 +102,19 @@ class MeshWorkerAgent:
         def heartbeat_loop() -> None:
             while not stop_evt.wait(self.heartbeat_sec):
                 try:
+                    ts = self._tick()
                     hb = self.session.post(
                         f"{self.api_url}/tasks/{task_id}/heartbeat",
-                        json={"attempt_epoch": attempt_epoch, "lamport_ts": self._tick()},
+                        headers={"X-Mesh-Lamport": str(ts)},
+                        json={"attempt_epoch": attempt_epoch, "lamport_ts": ts},
                         timeout=15,
                     )
+                    self._merge_header(hb)
                     if hb.status_code == 409:
                         fenced_evt.set()
                         stop_evt.set()
                         return
                 except Exception:
-                    # Transient network blip; retry next interval
                     pass
 
         hb_thread = threading.Thread(target=heartbeat_loop, daemon=True)
@@ -121,20 +134,25 @@ class MeshWorkerAgent:
                 output_put_url=io_cfg["output_put_url"],
                 workdir=workdir,
                 is_fenced=fenced_evt.is_set,
+                secondary_output_key=io_cfg.get("secondary_output_key"),
+                secondary_put_url=io_cfg.get("secondary_put_url"),
             )
             artifact_path = plugin.execute(ctx)
             digest = ctx.upload_output(artifact_path)
 
+            ts = self._tick()
             commit = self.session.post(
                 f"{self.api_url}/tasks/{task_id}/complete",
+                headers={"X-Mesh-Lamport": str(ts)},
                 json={
                     "attempt_epoch": attempt_epoch,
                     "output_key": io_cfg["output_key"],
                     "output_sha256": digest,
-                    "lamport_ts": self._tick(),
+                    "lamport_ts": ts,
                 },
                 timeout=30,
             )
+            self._merge_header(commit)
             if commit.status_code == 409:
                 print(f"[{self.worker_id}] Fenced out on commit for {task_id} (epoch={attempt_epoch})")
                 return False
@@ -146,13 +164,11 @@ class MeshWorkerAgent:
             print(f"[{self.worker_id}] Task {task_id} failed: {err_msg}", file=sys.stderr)
             if not fenced_evt.is_set():
                 try:
+                    ts = self._tick()
                     self.session.post(
                         f"{self.api_url}/tasks/{task_id}/fail",
-                        json={
-                            "attempt_epoch": attempt_epoch,
-                            "error": err_msg,
-                            "lamport_ts": self._tick(),
-                        },
+                        headers={"X-Mesh-Lamport": str(ts)},
+                        json={"attempt_epoch": attempt_epoch, "error": err_msg, "lamport_ts": ts},
                         timeout=15,
                     )
                 except Exception:
@@ -185,17 +201,17 @@ class MeshWorkerAgent:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="mesh-worker universal execution agent")
+    parser = argparse.ArgumentParser(description="mesh-worker v2 universal execution agent")
     parser.add_argument("--api-url", default=os.environ.get("MESH_API_URL", ""))
     parser.add_argument("--api-token", default=os.environ.get("MESH_API_TOKEN", ""))
     parser.add_argument("--worker-id", default=os.environ.get("WORKER_ID", f"worker-{os.getpid()}"))
     parser.add_argument("--plugins", default="", help="Comma-separated plugin allowlist")
     parser.add_argument("--heartbeat-sec", type=float, default=30.0)
     parser.add_argument("--poll-sec", type=float, default=3.0)
-    parser.add_argument("--loop", action="store_true", help="Continuously poll /tasks/claim")
-    parser.add_argument("--once", action="store_true", help="Claim and run a single task then exit")
-    parser.add_argument("--task-id", default="", help="Push mode: specific task_id")
-    parser.add_argument("--epoch", type=int, default=0, help="Push mode: attempt_epoch fencing token")
+    parser.add_argument("--loop", action="store_true")
+    parser.add_argument("--once", action="store_true")
+    parser.add_argument("--task-id", default="")
+    parser.add_argument("--epoch", type=int, default=0)
     args = parser.parse_args()
 
     if not args.api_url or not args.api_token:
