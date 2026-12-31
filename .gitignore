@@ -1,0 +1,5 @@
+pools.local.json
+.env
+.dev.vars
+__pycache__/
+*.pyc
