@@ -47,7 +47,7 @@ def clear_scene() -> None:
 def configure_cycles_cpu(scene: bpy.types.Scene, args: argparse.Namespace) -> None:
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
-    scene.cycles.threads_mode = "AUTO"
+    scene.render.threads_mode = "AUTO"
 
     # Low-calculation CPU Cycles optimizations
     scene.cycles.samples = args.samples

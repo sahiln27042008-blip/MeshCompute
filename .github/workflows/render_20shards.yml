@@ -55,7 +55,7 @@ jobs:
           fi
           echo "Shard $IDX rendering frames $START..$END of $TOTAL"
           mkdir -p frames
-          blender --background --python blender_fern/fern_scene.py -- \
+          blender --background --python-exit-code 1 --python blender_fern/fern_scene.py -- \
             --out frames \
             --start "$START" \
             --end "$END" \
