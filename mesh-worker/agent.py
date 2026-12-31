@@ -35,11 +35,15 @@ class MeshWorkerAgent:
         api_token: str,
         worker_id: str,
         plugins: Optional[List[str]] = None,
+        pool_id: Optional[str] = None,
+        caps: Optional[List[str]] = None,
         heartbeat_sec: float = 30.0,
     ) -> None:
         self.api_url = api_url.rstrip("/")
         self.worker_id = worker_id
         self.plugins = plugins or list(PLUGIN_REGISTRY.keys())
+        self.pool_id = pool_id
+        self.caps = caps or []
         self.heartbeat_sec = heartbeat_sec
         self.lamport_ts = 0
         self._clock_lock = threading.Lock()
@@ -67,7 +71,13 @@ class MeshWorkerAgent:
         resp = self.session.post(
             f"{self.api_url}/tasks/claim",
             headers={"X-Mesh-Lamport": str(ts)},
-            json={"worker_id": self.worker_id, "plugins": self.plugins, "lamport_ts": ts},
+            json={
+                "worker_id": self.worker_id,
+                "plugins": self.plugins,
+                "pool_id": self.pool_id,
+                "caps": self.caps,
+                "lamport_ts": ts,
+            },
             timeout=30,
         )
         self._merge_header(resp)
@@ -206,6 +216,8 @@ def main() -> None:
     parser.add_argument("--api-token", default=os.environ.get("MESH_API_TOKEN", ""))
     parser.add_argument("--worker-id", default=os.environ.get("WORKER_ID", f"worker-{os.getpid()}"))
     parser.add_argument("--plugins", default="", help="Comma-separated plugin allowlist")
+    parser.add_argument("--pool-id", default=os.environ.get("MESH_POOL_ID", ""), help="Optional worker pool ID")
+    parser.add_argument("--caps", default=os.environ.get("MESH_CAPS", ""), help="Comma-separated capability tags (e.g. gpu,vram:24gb)")
     parser.add_argument("--heartbeat-sec", type=float, default=30.0)
     parser.add_argument("--poll-sec", type=float, default=3.0)
     parser.add_argument("--loop", action="store_true")
@@ -218,11 +230,14 @@ def main() -> None:
         parser.error("MESH_API_URL (--api-url) and MESH_API_TOKEN (--api-token) are required")
 
     allowed = [p.strip() for p in args.plugins.split(",") if p.strip()] or None
+    caps = [c.strip() for c in args.caps.split(",") if c.strip()]
     agent = MeshWorkerAgent(
         api_url=args.api_url,
         api_token=args.api_token,
         worker_id=args.worker_id,
         plugins=allowed,
+        pool_id=args.pool_id.strip() or None,
+        caps=caps,
         heartbeat_sec=args.heartbeat_sec,
     )
 
