@@ -1,30 +1,75 @@
-﻿name: Mesh Pull Worker (Single Task)
+﻿name: Mesh Pull Worker (Auto-Pull + Dynamic Shards)
 
 on:
   workflow_dispatch:
     inputs:
       worker_id:
-        description: "Worker ID"
-        default: "gh-actions-node-1"
+        description: "Worker ID prefix"
+        default: "gh-actions-node"
+        required: false
+      shards:
+        description: "How many parallel runners to launch (1-20)"
+        default: "1"
+        required: false
+      plugins:
+        description: "Comma-separated allowed plugins (blank = all)"
+        default: ""
+        required: false
+      mode:
+        description: "once (1 task per runner) or loop"
+        default: "once"
         required: false
 
 jobs:
-  run-mesh-task:
+  plan-matrix:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - id: set-matrix
+        run: |
+          N="${{ inputs.shards }}"
+          if [ -z "$N" ] || [ "$N" -lt 1 ]; then N=1; fi
+          if [ "$N" -gt 20 ]; then N=20; fi
+          JSON=$(python3 -c "import json; print(json.dumps(list(range(int('$N')))))")
+          echo "matrix=$JSON" >> "$GITHUB_OUTPUT"
+          echo "Launching $N dynamic worker shard(s): $JSON"
+
+  run-mesh-task:
+    needs: [plan-matrix]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.plan-matrix.outputs.matrix) }}
+    steps:
+      - name: Auto-pull latest mesh-worker from upstream MeshCompute main
+        run: |
+          rm -rf upstream-mesh
+          git clone --depth 1 --branch main https://github.com/sahiln27042008-blip/MeshCompute.git upstream-mesh
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
       - name: Install worker dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg
-          pip install -r mesh-worker/requirements.txt
-      - name: Claim and execute 1 task from Cloudflare Brain
+          pip install -r upstream-mesh/mesh-worker/requirements.txt
+
+      - name: Claim and execute task(s) from Cloudflare Brain
         env:
           MESH_API_URL: ${{ secrets.MESH_API_URL }}
           MESH_API_TOKEN: ${{ secrets.MESH_API_TOKEN }}
-          WORKER_ID: ${{ inputs.worker_id }}
+          WORKER_ID: ${{ inputs.worker_id }}-${{ github.repository_owner }}-${{ matrix.shard }}
+          PLUGINS: ${{ inputs.plugins }}
+          MODE: ${{ inputs.mode }}
         run: |
-          python3 mesh-worker/agent.py --once
+          ARGS="--worker-id $WORKER_ID"
+          if [ -n "$PLUGINS" ]; then ARGS="$ARGS --plugins $PLUGINS"; fi
+          if [ "$MODE" = "loop" ]; then
+            python3 upstream-mesh/mesh-worker/agent.py $ARGS --loop
+          else
+            python3 upstream-mesh/mesh-worker/agent.py $ARGS --once
+          fi
