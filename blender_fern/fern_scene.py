@@ -99,12 +99,17 @@ def build_dawn_world(scene: bpy.types.Scene) -> None:
     sky = nodes.new("ShaderNodeTexSky")
     sky_items = [i.identifier for i in sky.bl_rna.properties["sky_type"].enum_items]
     sky.sky_type = "SINGLE_SCATTERING" if "SINGLE_SCATTERING" in sky_items else ("NISHITA" if "NISHITA" in sky_items else sky_items[0])
-    sky.sun_disc = True
-    sky.sun_elevation = math.radians(4.5)
-    sky.sun_rotation = math.radians(155.0)
-    sky.air_density = 1.6
-    sky.dust_density = 2.2
-    sky.ozone_density = 1.8
+    for attr, val in (
+        ("sun_disc", True),
+        ("sun_elevation", math.radians(4.5)),
+        ("sun_rotation", math.radians(155.0)),
+        ("air_density", 1.6),
+        ("dust_density", 2.2),
+        ("aerosol_density", 2.2),
+        ("ozone_density", 1.8),
+    ):
+        if hasattr(sky, attr):
+            setattr(sky, attr, val)
 
     bg.inputs["Strength"].default_value = 0.28
     links.new(sky.outputs["Color"], bg.inputs["Color"])
