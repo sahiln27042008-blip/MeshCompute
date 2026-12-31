@@ -40,8 +40,9 @@ class MeshWorkerAgent:
         caps: Optional[List[str]] = None,
         heartbeat_sec: float = 30.0,
     ) -> None:
-        self.api_url = api_url.rstrip("/")
-        self.worker_id = worker_id
+        self.api_url = api_url.strip().rstrip("/")
+        api_token = api_token.strip()
+        self.worker_id = worker_id.strip()
         self.plugins = plugins or list(PLUGIN_REGISTRY.keys())
         self.pool_id = pool_id
         self.caps = caps or []
