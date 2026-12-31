@@ -1,0 +1,107 @@
+name: Render Fern 3D Template (20 Concurrent CPUs)
+
+on:
+  workflow_dispatch:
+    inputs:
+      width:
+        description: "Render width"
+        default: "640"
+        required: false
+      height:
+        description: "Render height"
+        default: "360"
+        required: false
+      samples:
+        description: "Cycles samples per frame"
+        default: "24"
+        required: false
+      total_frames:
+        description: "Total frames (24 fps => 120 = 5s)"
+        default: "120"
+        required: false
+      glb_path:
+        description: "Optional repo path to hero .glb asset"
+        default: ""
+        required: false
+
+jobs:
+  render-shard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blender (headless CPU)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender ffmpeg
+
+      - name: Render assigned frame range
+        run: |
+          TOTAL=${{ inputs.total_frames }}
+          SHARDS=20
+          IDX=${{ matrix.shard }}
+          CHUNK=$(( (TOTAL + SHARDS - 1) / SHARDS ))
+          START=$(( IDX * CHUNK + 1 ))
+          END=$(( (IDX + 1) * CHUNK ))
+          if [ "$END" -gt "$TOTAL" ]; then END=$TOTAL; fi
+          if [ "$START" -gt "$TOTAL" ]; then
+            echo "Shard $IDX has no frames to render."
+            exit 0
+          fi
+          echo "Shard $IDX rendering frames $START..$END of $TOTAL"
+          mkdir -p frames
+          blender --background --python blender_fern/fern_scene.py -- \
+            --out frames \
+            --start "$START" \
+            --end "$END" \
+            --total-frames "$TOTAL" \
+            --width "${{ inputs.width }}" \
+            --height "${{ inputs.height }}" \
+            --samples "${{ inputs.samples }}" \
+            --glb "${{ inputs.glb_path }}"
+          ls -lh frames/
+
+      - name: Upload shard frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: fern-shard-${{ matrix.shard }}
+          path: frames/frame_*.png
+          if-no-files-found: ignore
+          retention-days: 1
+
+  stitch:
+    needs: [render-shard]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Download all 20 shard artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: fern-shard-*
+          merge-multiple: true
+          path: frames
+
+      - name: Stitch frames to MP4
+        run: |
+          ls -1 frames/frame_*.png | wc -l
+          ffmpeg -y -framerate 24 -start_number 1 -i frames/frame_%04d.png \
+            -c:v libx264 -pix_fmt yuv420p -crf 20 \
+            fern_preview.mp4
+          ls -lh fern_preview.mp4
+
+      - name: Upload fern_preview.mp4
+        uses: actions/upload-artifact@v4
+        with:
+          name: fern-preview-mp4
+          path: fern_preview.mp4
+          retention-days: 7
