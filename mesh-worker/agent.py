@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -170,7 +171,8 @@ class MeshWorkerAgent:
             print(f"[{self.worker_id}] Completed {task_id} (plugin={plugin_name}, sha256={digest[:12]}...)")
             return True
         except Exception as exc:
-            err_msg = f"{type(exc).__name__}: {exc}"
+            tb_tail = traceback.format_exc()[-900:]
+            err_msg = f"{type(exc).__name__}: {exc}\n{tb_tail}"
             print(f"[{self.worker_id}] Task {task_id} failed: {err_msg}", file=sys.stderr)
             if not fenced_evt.is_set():
                 try:

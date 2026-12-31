@@ -1,4 +1,4 @@
-﻿name: Mesh Pull Worker (Auto-Pull + Dynamic Shards)
+name: Mesh Pull Worker (Auto-Pull + Dynamic Shards)
 
 on:
   workflow_dispatch:
@@ -11,9 +11,21 @@ on:
         description: "How many parallel runners to launch (1-20)"
         default: "1"
         required: false
+      pool_id:
+        description: "Optional pool ID for target_pool routing"
+        default: ""
+        required: false
+      caps:
+        description: "Optional comma-separated caps (e.g. cpu,blender)"
+        default: "cpu"
+        required: false
       plugins:
         description: "Comma-separated allowed plugins (blank = all)"
         default: ""
+        required: false
+      install_blender:
+        description: "Install Blender on runners (true/false)"
+        default: "false"
         required: false
       mode:
         description: "once (1 task per runner) or loop"
@@ -38,7 +50,7 @@ jobs:
   run-mesh-task:
     needs: [plan-matrix]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -56,6 +68,9 @@ jobs:
       - name: Install worker dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg
+          if [ "${{ inputs.install_blender }}" = "true" ]; then
+            sudo apt-get install -y blender
+          fi
           pip install -r upstream-mesh/mesh-worker/requirements.txt
 
       - name: Claim and execute task(s) from Cloudflare Brain
@@ -63,10 +78,14 @@ jobs:
           MESH_API_URL: ${{ secrets.MESH_API_URL }}
           MESH_API_TOKEN: ${{ secrets.MESH_API_TOKEN }}
           WORKER_ID: ${{ inputs.worker_id }}-${{ github.repository_owner }}-${{ matrix.shard }}
+          POOL_ID: ${{ inputs.pool_id }}
+          CAPS: ${{ inputs.caps }}
           PLUGINS: ${{ inputs.plugins }}
           MODE: ${{ inputs.mode }}
         run: |
           ARGS="--worker-id $WORKER_ID"
+          if [ -n "$POOL_ID" ]; then ARGS="$ARGS --pool-id $POOL_ID"; fi
+          if [ -n "$CAPS" ]; then ARGS="$ARGS --caps $CAPS"; fi
           if [ -n "$PLUGINS" ]; then ARGS="$ARGS --plugins $PLUGINS"; fi
           if [ "$MODE" = "loop" ]; then
             python3 upstream-mesh/mesh-worker/agent.py $ARGS --loop

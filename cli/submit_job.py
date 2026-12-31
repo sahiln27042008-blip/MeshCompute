@@ -61,6 +61,8 @@ def main() -> None:
     parser.add_argument("--api-token", default=os.environ.get("MESH_API_TOKEN", ""))
     parser.add_argument("--idempotency-key", default="")
     parser.add_argument("--priority", type=int, default=10)
+    parser.add_argument("--target-pool", default="", help="Optional target pool ID for explicit routing")
+    parser.add_argument("--required-caps", default="", help="Optional comma-separated caps (e.g. gpu,vram:24gb)")
     parser.add_argument("--wait", action="store_true", help="Poll GET /jobs/<id> until COMPLETED or FAILED")
     parser.add_argument("--poll-sec", type=float, default=5.0)
     parser.add_argument("--download", default="", help="Optional local path to download final output when --wait completes")
@@ -157,6 +159,10 @@ def main() -> None:
         }
 
     idem = args.idempotency_key or hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:24]
+    if args.target_pool.strip():
+        body["target_pool"] = args.target_pool.strip()
+    if args.required_caps.strip():
+        body["required_caps"] = [c.strip() for c in args.required_caps.split(",") if c.strip()]
     resp = session.post(f"{api_url}/jobs", headers={"Idempotency-Key": idem}, json=body, timeout=30)
     resp.raise_for_status()
     data = resp.json()
