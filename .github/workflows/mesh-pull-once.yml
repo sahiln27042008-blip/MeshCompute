@@ -27,6 +27,10 @@ on:
         description: "Install Blender on runners (true/false)"
         default: "false"
         required: false
+      install_vision:
+        description: "Install Atomic Vault CV deps (true/false)"
+        default: "false"
+        required: false
       mode:
         description: "once (1 task per runner) or loop"
         default: "once"
@@ -50,7 +54,7 @@ jobs:
   run-mesh-task:
     needs: [plan-matrix]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -72,11 +76,16 @@ jobs:
             sudo apt-get install -y blender
           fi
           pip install -r upstream-mesh/mesh-worker/requirements.txt
+          if [ "${{ inputs.install_vision }}" = "true" ]; then
+            pip install numpy opencv-python-headless onnxruntime gdown
+          fi
 
       - name: Claim and execute task(s) from Cloudflare Brain
         env:
           MESH_API_URL: ${{ secrets.MESH_API_URL }}
           MESH_API_TOKEN: ${{ secrets.MESH_API_TOKEN }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_STRICT: "1"
           WORKER_ID: ${{ inputs.worker_id }}-${{ github.repository_owner }}-${{ matrix.shard }}
           POOL_ID: ${{ inputs.pool_id }}
           CAPS: ${{ inputs.caps }}

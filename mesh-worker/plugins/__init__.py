@@ -5,6 +5,8 @@ from typing import Dict
 from plugins.audio_whisper_stitch import AudioWhisperStitchPlugin
 from plugins.base import BasePlugin
 from plugins.blender_frames import BlenderFramesPlugin
+from plugins.clip_vault_merge import ClipVaultMergePlugin
+from plugins.clip_vault_shard import ClipVaultShardPlugin
 from plugins.ffmpeg_assemble import FfmpegAssemblePlugin
 from plugins.orpheus_tts import OrpheusTtsPlugin
 from plugins.remotion_chunks import RemotionChunksPlugin
@@ -15,8 +17,10 @@ PLUGIN_REGISTRY: Dict[str, BasePlugin] = {
     RemotionChunksPlugin.name: RemotionChunksPlugin(),
     OrpheusTtsPlugin.name: OrpheusTtsPlugin(),
     SyntheticFramePlugin.name: SyntheticFramePlugin(),
+    ClipVaultShardPlugin.name: ClipVaultShardPlugin(),
     FfmpegAssemblePlugin.name: FfmpegAssemblePlugin(),
     AudioWhisperStitchPlugin.name: AudioWhisperStitchPlugin(),
+    ClipVaultMergePlugin.name: ClipVaultMergePlugin(),
 }
 
 
